@@ -1,0 +1,63 @@
+name: 香港 + 美股 新聞推送
+
+# 由 cron-job.org 觸發（每日 07:00 / 12:00 / 18:00 香港時間）
+# 亦可以在 Actions 頁面手動 Run workflow
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write        # 用嚟 commit 已推送記錄
+
+concurrency:
+  group: news-push
+  cancel-in-progress: false
+
+jobs:
+  push-news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout 代碼
+        uses: actions/checkout@v4
+
+      - name: 設置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安裝依賴
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 推送新聞
+        env:
+          PUSH_CHANNEL: ${{ vars.PUSH_CHANNEL || 'both' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS || secrets.TELEGRAM_CHAT_ID }}
+          WHATSAPP_PROVIDER: ${{ vars.WHATSAPP_PROVIDER || 'greenapi' }}
+          GREENAPI_API_URL: ${{ vars.GREENAPI_API_URL || 'https://api.greenapi.com' }}
+          GREENAPI_ID_INSTANCE: ${{ secrets.GREENAPI_ID_INSTANCE }}
+          GREENAPI_TOKEN: ${{ secrets.GREENAPI_TOKEN }}
+          WHATSAPP_CHAT_ID: ${{ secrets.WHATSAPP_CHAT_ID }}
+          NEWS_COUNT_HK: '10'
+          NEWS_COUNT_US: '10'
+          NEWS_MAX_AGE_HOURS: '72'
+        run: python main.py
+
+      # 把「已推送記錄」commit 返 repo，否則每次 run 都會重複推送
+      - name: 保存推送記錄
+        if: always()
+        run: |
+          git config user.name "news-bot"
+          git config user.email "news-bot@users.noreply.github.com"
+          mkdir -p state
+          git add -f state/sent.json 2>/dev/null || true
+          if git diff --staged --quiet; then
+            echo "沒有變更"
+          else
+            git commit -m "chore: update news state [skip ci]"
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+            git push || echo "push 失敗（可能無變更）"
+          fi
