@@ -1,9 +1,18 @@
 name: 香港 + 美股 新聞推送
 
-# 由 cron-job.org 觸發（每日 07:00 / 12:00 / 18:00 香港時間）
-# 亦可以在 Actions 頁面手動 Run workflow
+# 觸發方式（雙保險）：
+#   1. cron-job.org → 每日 07:00 / 12:00 / 18:00（香港時間，準時）
+#   2. GitHub 內建 schedule → 07:15 / 12:15 / 18:15（後備，會延遲 10-30 分鐘）
+#   3. Actions 頁面手動 Run workflow
+# 重複觸發不會重複推送（程式會跳過已推送過的新聞）
 on:
   workflow_dispatch:
+  schedule:
+    # UTC；香港 = UTC+8
+    # 23:15 UTC = 07:15 HKT
+    # 04:15 UTC = 12:15 HKT
+    # 10:15 UTC = 18:15 HKT
+    - cron: "15 23,4,10 * * *"
 
 permissions:
   contents: write        # 用嚟 commit 已推送記錄
