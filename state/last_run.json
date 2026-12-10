@@ -1,5 +1,5 @@
 {
-  "run_at_hkt": "2026-12-10T13:59:06.601424+08:00",
+  "run_at_hkt": "2026-12-10T14:02:34.663256+08:00",
   "channel": "both",
   "wa_provider": "greenapi",
   "wa_credentials": {
@@ -15,8 +15,8 @@
     ]
   },
   "result": "pushed",
-  "hk": 10,
-  "us": 10,
+  "hk": 1,
+  "us": 0,
   "push_results": {
     "telegram": true,
     "whatsapp": true
