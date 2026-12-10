@@ -75,6 +75,12 @@ HK_RSS_SOURCES = [
     "https://news.google.com/rss/search?q=%E9%A6%99%E6%B8%AF+%E8%AD%A6%E6%96%B9+OR+%E6%B3%95%E9%99%A2+OR+%E4%BA%A4%E9%80%9A&hl=zh-HK&gl=HK&ceid=HK:zh-Hant",
     "https://news.google.com/rss/search?q=%E9%A6%99%E6%B8%AF+%E7%B6%93%E6%BF%9F+OR+%E6%A8%93%E5%B8%82+OR+%E6%B8%AF%E8%82%A1&hl=zh-HK&gl=HK&ceid=HK:zh-Hant",
     "https://news.google.com/rss/search?q=%E9%A6%99%E6%B8%AF+%E5%A4%A9%E6%B0%A3+OR+%E9%A2%B1%E9%A2%A8+OR+%E6%9A%B4%E9%9B%A8&hl=zh-HK&gl=HK&ceid=HK:zh-Hant",
+    # 星島頭條（100 條即時港聞，更新極頻繁）
+    "https://www.stheadline.com/rss",
+    # 巴士的報（港聞）
+    "https://www.bastillepost.com/hongkong/feed",
+    # 獨立媒體
+    "https://www.inmediahk.net/full/feed",
     # Bing News 香港
     "https://www.bing.com/news/search?q=%E9%A6%99%E6%B8%AF&format=rss&setlang=zh-HK&cc=HK",
     "https://www.bing.com/news/search?q=%E9%A6%99%E6%B8%AF+%E6%96%B0%E8%81%9E&format=rss&setlang=zh-HK&cc=HK",
@@ -96,8 +102,22 @@ US_RSS_SOURCES = [
     # Bing News
     "https://www.bing.com/news/search?q=%E7%BE%8E%E8%82%A1+%E8%B2%A1%E7%B6%93&format=rss&setlang=zh-HK&cc=HK",
     "https://cn.bing.com/news/search?q=%E7%BE%8E%E8%82%A1+%E8%B4%A2%E7%BB%8F&format=rss&setlang=zh-CN",
-    # 華爾街見聞
+    # 華爾街見聞（常失效，保留無害）
     "https://wallstreetcn.com/rss",
+    # Yahoo 財經香港（繁中，美股/指數/個股，更新極頻繁）
+    "https://hk.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC&region=US&lang=zh-Hant-HK",
+    "https://hk.finance.yahoo.com/rss/2.0/headline?s=%5EDJI&region=US&lang=zh-Hant-HK",
+    "https://hk.finance.yahoo.com/rss/2.0/headline?s=%5EIXIC&region=US&lang=zh-Hant-HK",
+    "https://hk.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=zh-Hant-HK",
+    "https://hk.finance.yahoo.com/rss/2.0/headline?s=AAPL&region=US&lang=zh-Hant-HK",
+    "https://hk.finance.yahoo.com/rss/2.0/headline?s=MSFT&region=US&lang=zh-Hant-HK",
+    "https://hk.finance.yahoo.com/rss/2.0/headline?s=TSLA&region=US&lang=zh-Hant-HK",
+    # 中文財經（環球市場，含美股）
+    "https://cn.investing.com/rss/news_25.rss",
+    # 英文財經（有中文描述可用；無中文時會被篩走）
+    "https://www.investing.com/rss/news_25.rss",
+    "https://www.cnbc.com/id/100003114/device/rss/rss.html",
+    "https://feeds.content.dowjones.io/public/rss/mw_topstories",
 ]
 
 # 向後兼容別名
@@ -1029,6 +1049,31 @@ def _analysis_sentence(key, track='us'):
     return table.get(key, table['general'])
 
 
+_JUNK_STRINGS = [
+    '美股US Stocks Quote', 'US Stocks Quote', '外圍新聞內容Golbal News Content',
+    '外圍新聞內容Global News Content', '外圍新聞內容Golbal', '外圍新聞內容Global',
+    '外圍新聞內容', 'Global News Content', 'Golbal News Content',
+    '更新：', '財經新聞Financial News', '財經新聞',
+    'With 報新聞', '看國際財經', 'Mega News', ' - 港聞', '- 港聞',
+]
+
+
+def _strip_junk(text):
+    """移除 RSS 標題常見的來源尾巴與灌水字串"""
+    if not text:
+        return text
+    t = text
+    for junk in _JUNK_STRINGS:
+        t = t.replace(junk, '')
+    t = re.sub(r'\s*[-–|丨]\s*(?:Yahoo|Google|TVB|RTHK|星島|明報|經濟日報|CNBC|Investing).*$', '', t)
+    t = re.sub(r'\s{2,}', ' ', t)
+    t = re.sub(r'[\s\-–—|丨·,，、]+$', '', t)      # 清走尾巴的分隔符
+    t = re.sub(r'\s*[-–—|丨]\s*[。！？]\s*$', lambda m: m.group(0)[-1:], t)
+    t = re.sub(r'\s*[-–—|丨]\s*$', '', t)
+    return t.strip(' 丨|-–·,，')
+
+
+
 def _facts_from_title(title, track='us'):
     """抽取事實維度：金額/百分比/機構/人物"""
     core = _strip_source(title)
@@ -1036,10 +1081,7 @@ def _facts_from_title(title, track='us'):
     core = re.sub(r'^(獨家|快訊|即時|焦點|深度|重磅|熱門|有片|多圖|不斷更新)[：:·\s]*', '', core)
     core = re.sub(r'^(【[^】]{1,14}】\s*)+', '', core).strip()
     core = re.sub(r'\s*[丨|]\s*(美股觀察|深度|分析|專欄|大行報告|即時新聞).*$', '', core).strip()
-    for junk in ['美股US Stocks Quote', 'US Stocks Quote', '外圍新聞內容Global', '外圍新聞內容',
-                 '更新：', '即時新聞', '財經新聞Financial News', '財經新聞',
-                 'With 報新聞', '看國際財經', 'Mega News', ' - 港聞', '- 港聞']:
-        core = core.replace(junk, '')
+    core = _strip_junk(core)
     core = re.sub(r'\s*\(\d{2}:\d{2}\)\s*[-–]\s*\d{6,8}.*$', '', core)   # (22:16) - 20261208
     core = re.sub(r'\s*[-–]\s*\d{6,8}\s*[-–].*$', '', core)
     core = re.sub(r'\s+', ' ', core).strip(' 丨|-–')
@@ -1108,6 +1150,33 @@ def generate_premium_summary(article):
             supplement = _strip_source(seg)[:88]
             break
 
+    # 「要點」必須同標題有分別，否則冇意義 → 一律嘗試由正文補充
+    _sim_with_title = _title_similarity((supplement or core)[:80], core[:80])
+    if _sim_with_title > 0.55 and clean and len(clean) >= 40:
+        for seg in re.split(r'(?<=[。！？；])', clean):
+            seg = seg.strip()
+            if len(seg) < 18:
+                continue
+            if _title_similarity(seg, core) > 0.60:
+                continue
+            if not (re.search(r'\d', seg) or len(seg) >= 30):
+                continue
+            supplement = _strip_source(seg)[:88]
+            break
+
+    # 要點與標題幾乎一樣 → 放寬門檻，從正文找「標題沒說」的細節
+    if not supplement and clean and len(clean) >= 40:
+        for seg in re.split(r'(?<=[。！？；])', clean):
+            seg = seg.strip()
+            if len(seg) < 18:
+                continue
+            if _title_similarity(seg, core) > 0.45:
+                continue                      # 太似標題，唔要
+            if not (re.search(r'\d', seg) or len(seg) >= 30):
+                continue                      # 要有資訊量
+            supplement = _strip_source(seg)[:88]
+            break
+
     core_short = core if len(core) <= 78 else core[:76].rstrip('，,、 ') + '…'
     if supplement:
         # 正文細節更具體 → 直接採用，避免與標題重複
@@ -1144,7 +1213,13 @@ def generate_premium_summary(article):
             if any(k in title for k in kws):
                 analysis = line
                 break
-    fact = to_traditional(fact)
+    fact = _strip_junk(to_traditional(fact))
+    fact = re.sub(r"[。！？]{2,}$", "。", fact)
+    # 要點太短（資訊量不足）→ 用完整標題補足
+    if len(fact) < 16 and len(core) > len(fact):
+        fact = core
+    if fact and fact[-1] not in "。！？":
+        fact += "。"
     summary = f"【要點】{fact}\n【影響】{analysis}"
     if len(summary) > 210:
         summary = summary[:206].rstrip('，,。、') + '…。'
@@ -1670,6 +1745,7 @@ def fetch_from_sources(sources, filter_func, max_results=10, is_chinese_only=Tru
                 title = re.sub(r'\s*-\s*Investing\.com.*$', '', title)
                 title = re.sub(r'\s*\|\s*.*$', '', title)
                 title = re.sub(r'\s*-\s*[A-Z][a-zA-Z]+\s*$', '', title)
+                title = _strip_junk(title)          # 清走「美股 US Stocks Quote」等灌水尾巴
                 title = re.sub(r'\s+', ' ', title).strip()
                 published = entry.get('published_parsed') or entry.get('updated_parsed')
 
@@ -1689,7 +1765,8 @@ def fetch_from_sources(sources, filter_func, max_results=10, is_chinese_only=Tru
                 if not filter_func(title, summary):
                     continue
 
-                if not title or len(title) < 5:
+                # 太短的標題（如「英偉達最新回應」）資訊量不足 → 略過
+                if not title or len(title) < 12:
                     continue
 
                 # 判斷是否中文
@@ -1876,9 +1953,24 @@ def fetch_news(hk_count=10, us_count=10, max_age_hours=None, state=None, skip_pu
     hk_out = [processed.get(id(a), a) for a in hk_sel]
     us_out = [processed.get(id(a), a) for a in us_sel]
 
-    # 未被選中的候選 → 也標記為「已見」，避免下次當成新新聞再推
-    sel_ids = {id(a) for a in (hk_sel + us_sel)}
-    leftovers = [a for a in (hk_all + us_all) if id(a) not in sel_ids and a not in hk_sel and a not in us_sel]
+    # 未被選中的候選 → 不永久標記，留待下次仍有機會被選中
+    # （之前會標記 seen_only，導致新聞被「靜靜吃掉」，之後永遠不會推送）
+    leftovers = []
+
+    # 候補：該區不足 10 條時，列出其他值得一看的標題（只列標題，不生成摘要）
+    def _more(sel, pool, limit=8):
+        used = {_article_key(a) for a in sel}
+        out = []
+        for a in pool:
+            if _article_key(a) in used:
+                continue
+            t = _strip_junk(a.get('title', '')).strip()
+            if not t or len(t) < 8:
+                continue
+            out.append(t[:60])
+            if len(out) >= limit:
+                break
+        return out
 
     stats = {
         'hk_total': hk_total,
@@ -1886,6 +1978,8 @@ def fetch_news(hk_count=10, us_count=10, max_age_hours=None, state=None, skip_pu
         'hk_selected': len(hk_out),
         'us_selected': len(us_out),
         '_leftovers': leftovers,
+        '_more_hk': _more(hk_out, hk_all) if len(hk_out) < 10 else [],
+        '_more_us': _more(us_out, us_all) if len(us_out) < 10 else [],
     }
     logger.info(f"✅ 完成：香港 {len(hk_out)} 條 | 美股 {len(us_out)} 條")
     return hk_out, us_out, stats
@@ -2160,6 +2254,16 @@ def format_telegram_message(hk_articles, us_articles, stats=None):
         lines.append("")
 
     lines.append("━" * 23)
+    # 候補（補足不足 10 條時顯示）
+    for label, lst, want in (('🇭🇰 香港', stats.get('_more_hk'), 10),
+                             ('🇺🇸 美股', stats.get('_more_us'), 10)):
+        if not lst:
+            continue
+        lines.append(f"📌 *{label} 其他值得一提*")
+        for i, t in enumerate(lst, 1):
+            lines.append(f"  {i}. {t}")
+        lines.append("")
+
     lines.append(f"📥 來源篩選：香港 {stats.get('hk_total', total)} 條 / 美股 {stats.get('us_total', total)} 條")
     lines.append(f"⏰ {now.strftime('%H:%M')} 香港時間 ｜ 🤖 新聞助手 · 精華版")
     return "\n".join(lines)
@@ -2756,15 +2860,10 @@ def main():
     if ok:
         # 只有發送成功才記錄為「已推送」，失敗下次會重試
         record_pushed(state, hk_articles + us_articles)
-        # 把本次未入選的候選也標記為已見（避免下次當新新聞）
-        for a in stats.get('_leftovers', []):
-            state['history'].append({
-                'ts': datetime.now(timezone.utc).isoformat(),
-                'key': _article_key(a),
-                'title': a.get('title', ''),
-                'track': a.get('track', ''),
-                'seen_only': True,
-            })
+        # 未入選的候選只作記錄，不寫入 history（下次仍可被選中）
+        n_left = len(stats.get('_leftovers', []))
+        if n_left:
+            logger.info(f"📦 本次未入選 {n_left} 條（保留在候選池，下次仍可推送）")
         prune_state(state)
         save_state(state)
         logger.info(f"✅ 推送完成！已記錄 {len(hk_articles) + len(us_articles)} 條到歷史")
