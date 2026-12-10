@@ -1,0 +1,25 @@
+{
+  "run_at_hkt": "2026-12-10T13:59:06.601424+08:00",
+  "channel": "both",
+  "wa_provider": "greenapi",
+  "wa_credentials": {
+    "GREENAPI_ID_INSTANCE": true,
+    "GREENAPI_TOKEN": true,
+    "WHATSAPP_CHAT_ID": "120363411776669772@g.us",
+    "CALLMEBOT_APIKEY": false
+  },
+  "telegram_credentials": {
+    "token": true,
+    "chat_ids": [
+      "8875362850"
+    ]
+  },
+  "result": "pushed",
+  "hk": 10,
+  "us": 10,
+  "push_results": {
+    "telegram": true,
+    "whatsapp": true
+  },
+  "notes": []
+}
