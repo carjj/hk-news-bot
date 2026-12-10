@@ -2299,8 +2299,19 @@ def send_whatsapp(config, message):
 
         url = f"{api_url}/waInstance{id_inst}/sendMessage/{token}"
         ok_all = True
-        # WhatsApp 單條上限 20000 字，但為易讀性用 3500 分段
-        for chunk in _smart_chunks(text, 3500):
+        # 預設「一條訊息出齊」，只有超過上限（Green API 20000 字）才分段
+        try:
+            max_chars = int((config.get('WHATSAPP_MAX_CHARS', '') or '20000').strip())
+        except ValueError:
+            max_chars = 20000
+        single = (config.get('WHATSAPP_SINGLE_MESSAGE', 'true') or 'true').strip().lower() not in ('0', 'false', 'no')
+        if single and len(text) <= max_chars:
+            chunks = [text]
+            logger.info(f"   📨 單一訊息發送（{len(text)} 字，上限 {max_chars}）")
+        else:
+            chunks = _smart_chunks(text, max_chars)
+            logger.info(f"   📨 分段發送：{len(text)} 字 → {len(chunks)} 段（上限 {max_chars} 字/段）")
+        for chunk in chunks:
             try:
                 r = requests.post(url, json={'chatId': chat_id_wa, 'message': chunk},
                                   headers={'Content-Type': 'application/json'}, timeout=30)
