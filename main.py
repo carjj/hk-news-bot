@@ -1924,6 +1924,16 @@ def _article_key(article):
     return 'T:' + hashlib.md5((article.get('title') or '').encode()).hexdigest()[:16]
 
 
+def write_run_report(data):
+    """把本次執行結果寫入 state/last_run.json（由 workflow commit，方便追查）"""
+    try:
+        path = STATE_DIR / "last_run.json"
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.warning(f"寫入執行報告失敗: {e}")
+
+
 def prune_state(state):
     """清理 7 天前的推送記錄"""
     cutoff = datetime.now(timezone.utc) - timedelta(days=STATE_RETENTION_DAYS)
@@ -2162,6 +2172,9 @@ def format_telegram_message(hk_articles, us_articles, stats=None):
 #   3) meta       — Meta WhatsApp Cloud API，同樣需 template
 # ============================================================
 
+PUSH_NOTES = []          # 本次推送的診斷備註（寫入報告用）
+
+
 def _md_to_whatsapp(text):
     """Markdown → WhatsApp 格式（*粗體* 通用；移除 Telegram 專用語法）"""
     t = text
@@ -2382,6 +2395,26 @@ def push_all(config, message):
     """按 PUSH_CHANNEL 分派：telegram / whatsapp / both"""
     channel = (config.get('PUSH_CHANNEL', 'telegram') or 'telegram').strip().lower()
     results = {}
+    notes = []
+
+    # WhatsApp 憑證是否存在（用於診斷）
+    prov = (config.get('WHATSAPP_PROVIDER', '') or '').strip().lower()
+    wa_ready = False
+    if prov == 'greenapi':
+        wa_ready = bool((config.get('GREENAPI_ID_INSTANCE', '') or '').strip()
+                        and (config.get('GREENAPI_TOKEN', '') or '').strip())
+    elif prov == 'callmebot':
+        wa_ready = bool((config.get('CALLMEBOT_APIKEY', '') or '').strip()
+                        and (config.get('WHATSAPP_PHONE', '') or '').strip())
+    elif prov in ('twilio', 'meta'):
+        wa_ready = bool((config.get('TWILIO_ACCOUNT_SID', '') or config.get('META_WHATSAPP_TOKEN', '') or '').strip())
+
+    if wa_ready and channel not in ('whatsapp', 'both'):
+        notes.append(f"⚠️ WhatsApp 憑證已設定，但 PUSH_CHANNEL={channel} → 今次不會發 WhatsApp")
+        logger.warning(notes[-1])
+    if not wa_ready and channel in ('whatsapp', 'both'):
+        notes.append(f"⚠️ WhatsApp 憑證不完整（provider={prov}）→ 無法發送")
+        logger.warning(notes[-1])
 
     if channel in ('telegram', 'both'):
         token = (config.get('TELEGRAM_BOT_TOKEN', '') or '').strip()
@@ -2396,10 +2429,18 @@ def push_all(config, message):
         results['telegram'] = ok_all
 
     if channel in ('whatsapp', 'both'):
-        results['whatsapp'] = send_whatsapp(config, message)
+        if wa_ready:
+            results['whatsapp'] = send_whatsapp(config, message)
+        else:
+            results['whatsapp'] = False
+    else:
+        results['whatsapp'] = 'skipped'
 
     logger.info(f"📤 推送結果：{results}")
-    return results, any(results.values())
+    logger.info(f"📋 渠道={channel}｜provider={prov}｜whatsapp憑證={'有' if wa_ready else '無'}")
+    PUSH_NOTES.clear()
+    PUSH_NOTES.extend(notes)
+    return results, any(v is True for v in results.values())
 
 
 def send_telegram(token, chat_id, message):
@@ -2620,6 +2661,22 @@ def main():
     token = config.get('TELEGRAM_BOT_TOKEN', '').strip()
     chat_id = config.get('TELEGRAM_CHAT_ID', '').strip()
 
+    report = {
+        'run_at_hkt': datetime.now(HKT).isoformat(),
+        'channel': (config.get('PUSH_CHANNEL', '') or 'MISSING').strip(),
+        'wa_provider': (config.get('WHATSAPP_PROVIDER', '') or 'MISSING').strip(),
+        'wa_credentials': {
+            'GREENAPI_ID_INSTANCE': bool((config.get('GREENAPI_ID_INSTANCE', '') or '').strip()),
+            'GREENAPI_TOKEN': bool((config.get('GREENAPI_TOKEN', '') or '').strip()),
+            'WHATSAPP_CHAT_ID': (config.get('WHATSAPP_CHAT_ID', '') or '').strip() or None,
+            'CALLMEBOT_APIKEY': bool((config.get('CALLMEBOT_APIKEY', '') or '').strip()),
+        },
+        'telegram_credentials': {
+            'token': bool(token),
+            'chat_ids': [x.strip() for x in ((config.get('TELEGRAM_CHAT_IDS') or config.get('TELEGRAM_CHAT_ID') or '')).replace(';', ',').split(',') if x.strip()],
+        },
+    }
+
     channel = (config.get('PUSH_CHANNEL', 'telegram') or 'telegram').strip().lower()
     if channel in ('telegram', 'both'):
         _ids = (config.get('TELEGRAM_CHAT_IDS', '') or config.get('TELEGRAM_CHAT_ID', '') or '')
@@ -2669,6 +2726,8 @@ def main():
     if not hk_articles and not us_articles:
         logger.info(f"⏭️  沒有未推送過的新聞（{max_age_hours} 小時內），本次不發送")
         print("⏭️  本次沒有新新聞，跳過推送（不會發空訊息）")
+        report.update({'result': 'no_new_news', 'hk': 0, 'us': 0, 'push_results': None})
+        write_run_report(report)
         logger.info("=" * 54)
         return True
 
@@ -2676,6 +2735,12 @@ def main():
 
     logger.info(f"準備推送（PUSH_CHANNEL={channel}）...")
     results, ok = push_all(config, message)
+    report.update({
+        'result': 'pushed' if ok else 'push_failed',
+        'hk': len(hk_articles), 'us': len(us_articles),
+        'push_results': {k: (v if isinstance(v, str) else bool(v)) for k, v in results.items()},
+        'notes': list(PUSH_NOTES),
+    })
 
     if ok:
         # 只有發送成功才記錄為「已推送」，失敗下次會重試
@@ -2697,6 +2762,7 @@ def main():
         print(f"📚 歷史記錄：{len(state['history'])} 條（保留 7 天）")
     else:
         logger.error("❌ 推送失敗（未記錄，下次會重試）")
+    write_run_report(report)
     logger.info("=" * 54)
     return ok
 
