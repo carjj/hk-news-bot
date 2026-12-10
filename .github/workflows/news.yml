@@ -53,7 +53,7 @@ jobs:
           git config user.name "news-bot"
           git config user.email "news-bot@users.noreply.github.com"
           mkdir -p state
-          git add -f state/sent.json 2>/dev/null || true
+          git add -f state/sent.json state/last_run.json 2>/dev/null || true
           if git diff --staged --quiet; then
             echo "沒有變更"
           else
@@ -61,3 +61,9 @@ jobs:
             git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
             git push || echo "push 失敗（可能無變更）"
           fi
+
+      - name: 顯示執行報告
+        if: always()
+        run: |
+          echo "=========== state/last_run.json ==========="
+          cat state/last_run.json 2>/dev/null || echo "（沒有報告檔案）"
